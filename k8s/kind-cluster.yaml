@@ -28,6 +28,9 @@ nodes:
       # pod's volumeMount, not here.
       - hostPath: ${REPORTS_PATH}
         containerPath: /mnt/monitoring-reports
+      ## airflow folder mount
+      - hostPath: ${AIRFLOW_PATH}
+        containerPath: /mnt/airflow
     extraPortMappings:
       - containerPort: 80
         hostPort: 80

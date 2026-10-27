@@ -8,6 +8,8 @@ to orchestrate and cloud infrastructure to provision.
 
 Order: **Kubernetes (see `kubernetes-plan.md`) → Airflow → Terraform (cloud).**
 
+Detailed, ready-to-implement Airflow plan: `airflow-plan.md`.
+
 ---
 
 ## Part 1 — Airflow

@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: airflow-init
+  namespace: airflow
+spec:
+  template:
+    spec:
+      containers:
+      - name: airflow-init
+        image: apache/airflow:3.3.2-python3.12
+        command:
+        - bash
+        - -c
+        - |
+          mkdir -p /opt/airflow/{dags,logs,plugins,config}
+          airflow db migrate
+          airflow users create \
+            --username ${_AIRFLOW_WWW_USER_USERNAME} \
+            --firstname Admin \
+            --lastname User \
+            --email admin@example.com \
+            --role Admin \
+            --password ${_AIRFLOW_WWW_USER_PASSWORD}
+        envFrom:
+        - configMapRef:
+            name: airflow-config
+        - secretRef:
+            name: airflow-secret
+        - secretRef:
+            name: airflow-init-secret
+        volumeMounts:
+        - name: airflow
+          mountPath: /opt/airflow
+      volumes:
+      - name: airflow
+        hostPath:
+          path: /mnt/airflow
+          type: Directory
+      restartPolicy: Never
+  backoffLimit: 4

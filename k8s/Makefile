@@ -20,8 +20,9 @@ export
 DATA_PATH := $(abspath ../data)
 REPORTS_PATH := $(abspath ../monitoring/reports)
 MLFLOW_DATA_PATH := $(abspath ../mlflow-data/mlruns)
+AIRFLOW_PATH := $(abspath ../airflow)
 
-export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH
+export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH AIRFLOW_PATH
 
 # targets share names with real dirs/files (addons/, api/, jobs/) -- without
 # .PHONY, make treats e.g. `addons` as up-to-date and silently skips the recipe
