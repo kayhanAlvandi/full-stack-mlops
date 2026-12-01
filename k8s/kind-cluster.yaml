@@ -31,6 +31,9 @@ nodes:
       ## airflow folder mount
       - hostPath: ${AIRFLOW_PATH}
         containerPath: /mnt/airflow
+      ## current k8s folder mount for schedular to acess and run pods and deployments
+      - hostPath: ${K8S_PATH}
+        containerPath: /mnt/k8s
     extraPortMappings:
       - containerPort: 80
         hostPort: 80

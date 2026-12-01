@@ -134,3 +134,8 @@ AGENTS.md
 
 ## ignore commit message
 commit_message.*
+
+## airflow
+airflow/config/
+airflow/logs/
+airflow/airflow.cfg

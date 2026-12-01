@@ -5,7 +5,7 @@ metadata:
     name: label-backfill
     namespace: monitoring
 spec:
-    backoffLimit: 2
+    backoffLimit: 0
     ttlSecondsAfterFinished: 300   # Job + pod deleted 5min after completion
     activeDeadlineSeconds: 3600
     template:

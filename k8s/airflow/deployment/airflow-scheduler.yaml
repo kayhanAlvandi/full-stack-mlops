@@ -13,13 +13,12 @@ spec:
       labels:
         app: airflow-scheduler
     spec:
+      serviceAccountName: airflow-scheduler
       containers:
       - name: airflow-scheduler
         image: apache/airflow:3.3.2-python3.12
         imagePullPolicy: IfNotPresent
         args: ["scheduler"]
-        ports:
-        - containerPort: 8793
         envFrom:
         - configMapRef:
             name: airflow-config
@@ -48,20 +47,32 @@ spec:
           mountPath: /opt/airflow/config
           subPath: config
           readOnly: true
+        - name: k8s
+          mountPath: /mnt/k8s/api
+          subPath: api
+          readOnly: true
+        - name: k8s
+          mountPath: /mnt/k8s/jobs
+          subPath: jobs
+          readOnly: true
         livenessProbe:
           httpGet:
-            path: /api/v2/monitor/health
-            port: 8080
-          initialDelaySeconds: 10
-          periodSeconds: 10
+            path: /health
+            port: 8974
+          initialDelaySeconds: 30
+          periodSeconds: 30
         readinessProbe:
           httpGet:
-            path: /api/v2/monitor/health
-            port: 8080
-          initialDelaySeconds: 10
-          periodSeconds: 10
+            path: /health
+            port: 8974
+          initialDelaySeconds: 30
+          periodSeconds: 30
       volumes:
       - name: airflow
         hostPath:
           path: /mnt/airflow
+          type: Directory
+      - name: k8s
+        hostPath:
+          path: /mnt/k8s
           type: Directory

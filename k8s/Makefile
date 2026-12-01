@@ -21,14 +21,15 @@ DATA_PATH := $(abspath ../data)
 REPORTS_PATH := $(abspath ../monitoring/reports)
 MLFLOW_DATA_PATH := $(abspath ../mlflow-data/mlruns)
 AIRFLOW_PATH := $(abspath ../airflow)
+K8S_PATH := $(abspath .)
 
-export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH AIRFLOW_PATH
+export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH AIRFLOW_PATH K8S_PATH
 
 # targets share names with real dirs/files (addons/, api/, jobs/) -- without
 # .PHONY, make treats e.g. `addons` as up-to-date and silently skips the recipe
 .PHONY: kind-up kind-down addons bootstrap bootstrap-dev \
 	build-api-image load-api-image \
-	simulate-internal simulate-internal-clean simulate-external
+	simulate-internal simulate-internal-clean simulate-external airflow-up
 
 CLUSTER_NAME := image-classifier
 
@@ -113,3 +114,9 @@ simulate-internal-clean:
 simulate-external:
 	python $(SIM_SCRIPT) --base-url http://api.localtest.me --data-root $(Windows_O_Drive_Path) $(EXTERNAL_ARGS)
 
+#### airflow up
+airflow-up:
+	kubectl apply -f airflow/airflow-init.yaml
+	kubectl wait --for=condition=complete job/airflow-init -n airflow --timeout=300s
+	kubectl apply -f airflow/deployment/
+	kubectl apply -f airflow/rbac.yaml
