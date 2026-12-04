@@ -280,6 +280,12 @@ def main():
 
         print(f"Done. dataset_drift={dataset_drift}, {total_drifted}/{total_columns} "
               f"columns drifted. drift_report.id={drift_report_id}, report_path={report_path}")
+        ## Airflow XCom integration
+        xcom_dir = Path("/airflow/xcom")
+        if xcom_dir.is_dir():   # only exists under Airflow; kubectl apply / docker runs unaffected
+            (xcom_dir / "return.json").write_text(json.dumps(
+                {"dataset_drift": dataset_drift, "tile_drift_count": metrics_summary.get("tile_level", {}).get("n_columns_drifted", 0),"input_drift_count": metrics_summary.get("channel_stats", {}).get("n_columns_drifted", 0), "report_id": drift_report_id}
+            ))
     finally:
         db_logger.close()
 

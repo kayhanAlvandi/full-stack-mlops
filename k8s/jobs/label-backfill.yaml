@@ -5,14 +5,17 @@ metadata:
     name: label-backfill
     namespace: monitoring
 spec:
+    # Airflow owns retries and retries_delay so set to zero here
     backoffLimit: 0
-    ttlSecondsAfterFinished: 300   # Job + pod deleted 5min after completion
+    # Keep Job and pod for 5 minutes after completion for inspection
+    ttlSecondsAfterFinished: 300
     activeDeadlineSeconds: 3600
     template:
         spec:
             containers:
                 - name: label-backfill
                   image: ghcr.io/kayhanalvandi/full-stack-mlops/monitoring:latest
+                  imagePullPolicy: IfNotPresent
                   command: ["python","-m" ,"monitoring.backfill_labels"]
                   args: ["--source", "csv", "--csv-path", "/mnt/O/plate_well_labels.csv", "--label-col", "Treatment"]
                   envFrom:

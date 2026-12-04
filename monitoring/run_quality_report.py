@@ -170,6 +170,12 @@ def main():
             benchmark_acc, benchmark_f1, current_acc, current_f1, report_path,
         ))
 
+        ## Airflow XCom integration
+        xcom_dir = Path("/airflow/xcom")
+        if xcom_dir.is_dir():   # only exists under Airflow; kubectl apply / docker runs unaffected
+            (xcom_dir / "return.json").write_text(json.dumps(
+                {"benchmark_f1": benchmark_f1, "current_f1": current_f1, "n_current": n_current, "report_id": quality_report_id}
+            ))
         print(f"Done. benchmark: acc={benchmark_acc:.4f} f1={benchmark_f1:.4f} (n={n_benchmark}); "
               f"current: acc={current_acc:.4f} f1={current_f1:.4f} (n={n_current}). "
               f"quality_report.id={quality_report_id}, report_path={report_path}")

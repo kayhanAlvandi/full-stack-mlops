@@ -13,6 +13,7 @@ spec:
             containers:
                 - name: register-benchmark
                   image: ghcr.io/kayhanalvandi/full-stack-mlops/monitoring:latest
+                  imagePullPolicy: IfNotPresent
                   command: ["python","-m" ,"monitoring.register_benchmark"]
                   args: ["--manifest", "/app/data/benchmark_v1/dataset_manifest.json"]
                   envFrom:
