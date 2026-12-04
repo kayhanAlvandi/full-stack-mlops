@@ -93,7 +93,7 @@ class TilePredictor:
     """Loads a trained model and performs tiled prediction on images.
     
     Workflow:
-        1. Load model from MLflow (registered model, run name, or checkpoint)
+        1. Load model from MLflow (run_id, registered model, or run name)
         2. Auto-detect config (crop_size, channels, class names) from MLflow artifacts
         3. Accept a multi-channel image (C, H, W) numpy array
         4. Tile it into crop_size x crop_size patches
@@ -165,8 +165,9 @@ class TilePredictor:
         device: str = "cpu",
         db_logger: DBLogger | None = None,
         artifact_root: str | None = None,
+        run_id: str = "",
     ) -> TilePredictor:
-        """Load a model from MLflow (registry, run name, or checkpoint) and
+        """Load a model from MLflow (run_id, registry, or run name) and
         build a TilePredictor around it.
 
         A bare, uninitialized instance (via ``__new__``) is used purely to
@@ -182,7 +183,9 @@ class TilePredictor:
         loader.experiment_name = experiment_name
         loader.artifact_root = Path(artifact_root) if artifact_root else None
 
-        model, model_info = loader._load_model(model_name=model_name, run_name=run_name)
+        model, model_info = loader._load_model(
+            model_name=model_name, run_name=run_name, run_id=run_id,
+        )
 
         return cls(
             model,
@@ -193,8 +196,12 @@ class TilePredictor:
             db_logger=db_logger,
         )
 
-    def _load_model(self, model_name: str, run_name: str):
-        """Load model with priority: model_name > run_name.
+    def _load_model(self, model_name: str, run_name: str, run_id: str = ""):
+        """Load model with priority: run_id > model_name > run_name.
+
+        run_id wins because it is the only immutable reference: a registry
+        name without a version, or a run name shared by several runs, can
+        resolve to a different run over time.
 
         For MLflow sources, also reads hydra_config.yaml and dataset_manifest.json
         to auto-configure class names, crop size, channels, etc.
@@ -204,7 +211,14 @@ class TilePredictor:
         mlflow.set_tracking_uri(self.tracking_uri)
 
         # ── 1. Resolve run_id (registry or run name -- metadata calls only) ──
-        if model_name:
+        if run_id:
+            # Fail fast with MLflow's own "run not found" error; the artifact
+            # lookups below would otherwise swallow it and fall back to a
+            # download that fails with a less obvious message.
+            mlflow.get_run(run_id)
+            print(f"Loading run_id={run_id[:8]}...")
+            info["source"] = f"run_id:{run_id}"
+        elif model_name:
             run_id = self._run_id_from_registry(model_name)
             info["source"] = f"registry:{model_name}"
         elif run_name:
@@ -213,6 +227,7 @@ class TilePredictor:
         else:
             raise ValueError(
                 "No model source specified. Set one of: "
+                "run_id, "
                 "model_name (e.g. 'TransferLearning/20') or "
                 "run_name (e.g. 'my_training_run')"
             )

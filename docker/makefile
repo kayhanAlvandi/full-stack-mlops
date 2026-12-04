@@ -25,6 +25,8 @@ train-run: network
 # reference (drift baseline) and the global benchmark reference (quality
 # baseline) in one model load. Override target with e.g.
 # CMD="python -m monitoring.compute_predictions_references --target val"
+# Pin the model by MLflow run_id (overrides API_RUN_ID/API_MODEL_NAME/API_RUN_NAME) with
+# CMD="python -m monitoring.compute_predictions_references --run-id <id>"
 compute-predictions-references: network
 	docker compose -f jobs/compute_references/docker-compose.yaml run --rm compute-predictions-references \
 		$(if $(CMD),$(CMD),python -m monitoring.compute_predictions_references)

@@ -4,7 +4,7 @@ Upload a multi-channel image (or multiple single-channel files) and get:
   - Per-tile predictions
   - Whole-image prediction via majority vote across tiles
 
-Models are loaded from MLflow (registered model name, run name, or checkpoint).
+Models are loaded from MLflow (run_id, registered model name, or run name).
 """
 import asyncio
 import io
@@ -41,12 +41,9 @@ async def lifespan(app: FastAPI):
     
     if not settings.has_model_source:
         print("WARNING: No model source configured.")
-        print("Set one of: API_MODEL_NAME or API_RUN_NAME")
+        print("Set one of: API_RUN_ID, API_MODEL_NAME or API_RUN_NAME")
         print("The /predict endpoint will return an error until a model is loaded.")
     else:
-        source = settings.model_name or settings.run_name
-        print(f"Loading model: {source}")
-
         if settings.has_db_uri:
             db_logger = DBLogger(db_uri=settings.db_uri)
             print(f"Connecting to database: {settings.db_uri}")
@@ -63,6 +60,7 @@ async def lifespan(app: FastAPI):
         predictor = TilePredictor.from_mlflow(
             tracking_uri=settings.tracking_uri,
             experiment_name=settings.experiment_name,
+            run_id=settings.run_id,
             model_name=settings.model_name,
             run_name=settings.run_name,
             crop_size=settings.crop_size,
@@ -87,7 +85,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Image Classifier API",
     description="Tiled multi-channel image classification with majority voting. "
-                "Models loaded from MLflow registry, run name, or checkpoint.",
+                "Models loaded from MLflow run_id, registry, or run name.",
     version="0.2.0",
     lifespan=lifespan,
 )
@@ -150,7 +148,7 @@ async def predict(
     if predictor is None:
         raise HTTPException(
             status_code=503,
-            detail="No model loaded. Set API_MODEL_NAME or API_RUN_NAME.",
+            detail="No model loaded. Set API_RUN_ID, API_MODEL_NAME or API_RUN_NAME.",
         )
     
     try:

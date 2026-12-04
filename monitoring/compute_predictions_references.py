@@ -19,6 +19,10 @@ both). The model is loaded and the DB connection opened once regardless of
 target, so `--target both` isn't double the model-load cost of running two
 separate scripts.
 
+The model comes from the same API_* settings as the API (run_id > model_name >
+run_name). --run-id overrides all of them, so an orchestrator can score exactly
+the run the API reports on /model, whatever the shared config still names.
+
 Resumable per target: skips validation samples that already have a reference
 row for this run_id (DBLogger.get_reference_samples), and benchmark samples
 already scored for this run_id (DBLogger.get_benchmark_predictions), so an
@@ -274,23 +278,37 @@ def main():
     parser.add_argument("--target", choices=["val", "benchmark", "both"], default="both",
                         help="Which reference to compute: this run's own validation samples "
                              "('val'), the global benchmark set ('benchmark'), or both (default).")
+    parser.add_argument("--run-id", default=None,
+                        help="MLflow run_id of the model to score. Overrides API_RUN_ID, "
+                             "API_MODEL_NAME and API_RUN_NAME from the environment.")
     args = parser.parse_args()
 
     settings = Settings()
     db_logger: DBLogger | None = None
 
-    if not settings.has_model_source:
+    run_id = args.run_id or settings.run_id
+    if not (run_id or settings.has_model_source):
         print("WARNING: No model source configured.")
-        print("Set one of: API_MODEL_NAME or API_RUN_NAME")
+        print("Pass --run-id, or set one of: API_RUN_ID, API_MODEL_NAME or API_RUN_NAME")
         return
+
+    # The env usually comes from the API's config, which still names the
+    # model it was deployed with; say explicitly that --run-id replaces it.
+    if args.run_id:
+        overridden = {
+            "API_RUN_ID": settings.run_id,
+            "API_MODEL_NAME": settings.model_name,
+            "API_RUN_NAME": settings.run_name,
+        }
+        overridden = {k: v for k, v in overridden.items() if v}
+        if overridden:
+            print(f"--run-id {args.run_id} overrides " +
+                  ", ".join(f"{k}={v}" for k, v in overridden.items()))
 
     if not settings.has_db_uri:
         print("ERROR: No database URI configured.")
         print("Set API_DB_URI to enable reference logging.")
         return
-
-    source = settings.model_name or settings.run_name
-    print(f"Loading model: {source}")
 
     db_logger = DBLogger(db_uri=settings.db_uri)
     print(f"Connecting to database: {settings.db_uri}")
@@ -304,14 +322,18 @@ def main():
         predictor = TilePredictor.from_mlflow(
             tracking_uri=settings.tracking_uri,
             experiment_name=settings.experiment_name,
+            run_id=run_id or "",
             model_name=settings.model_name,
             run_name=settings.run_name,
             crop_size=settings.crop_size,
             stride=settings.effective_stride,
             device=settings.device,
             db_logger=db_logger,
+            artifact_root=settings.artifact_root,
         )
         run_id = predictor.model_info["run_id"]
+        source = predictor.model_info["source"]
+        print(f"Model loaded. Source: {source}")
 
         if args.target in ("val", "both"):
             print("=" * 60)
