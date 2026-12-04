@@ -1,0 +1,71 @@
+# Job
+# In-cluster traffic generator: runs scripts/simulate_live_predictions.py
+# against the API's Service DNS, then exits. Not a pipeline job.
+#
+# The script needs only the stdlib + requests, so it runs on a stock slim
+# Python image rather than the multi-GB api image. The script comes from the
+# `simulate-script` ConfigMap, which `make simulate-internal` (re)creates from
+# the local file on every run -- no extra kind mount, and script edits apply
+# immediately. Traffic arguments live in `args` below: edit them and re-run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+    name: simulate-live
+    namespace: api
+spec:
+    backoffLimit: 0
+    ttlSecondsAfterFinished: 300   # Job + pod deleted 5min after completion
+    activeDeadlineSeconds: 3600
+    template:
+        spec:
+            containers:
+                - name: simulate-live
+                  image: python:3.12-slim
+                  # The sh wrapper installs requests first, then hands every
+                  # entry of `args` to the script unchanged via "$@" (the
+                  # trailing "--" fills $0, so args start at $1). `-u` turns off
+                  # Python's stdout buffering, which otherwise holds all output
+                  # until exit when there's no TTY, so `kubectl logs` shows
+                  # requests as they're sent.
+                  command:
+                    - sh
+                    - -c
+                    - pip install --quiet --disable-pip-version-check --root-user-action=ignore requests && exec python -u /scripts/simulate_live_predictions.py "$@"
+                    - --
+                  args:
+                    - --base-url
+                    - http://api-service.api.svc.cluster.local:8000
+                    - --manifest
+                    - /mnt/data/custom_v1/dataset_manifest.json
+                    - --count
+                    - "50"
+                    - --min-interval
+                    - "0"
+                    - --max-interval
+                    - "1"
+                  volumeMounts:
+                    - name: script
+                      mountPath: /scripts
+                      readOnly: true
+                    - name: o-drive
+                      mountPath: /mnt/O
+                      readOnly: true
+                    - name: repo-data
+                      mountPath: /mnt/data
+                      readOnly: true
+            volumes:
+              - name: script
+                configMap:
+                  name: simulate-script
+                  items:
+                    - key: simulate_live_predictions.py
+                      path: simulate_live_predictions.py
+              - name: o-drive
+                hostPath:
+                  path: /mnt/o-drive
+                  type: Directory
+              - name: repo-data
+                hostPath:
+                  path: /mnt/data     # <repo>/data, mounted into the kind node
+                  type: Directory
+            restartPolicy: Never

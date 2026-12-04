@@ -84,32 +84,35 @@ bootstrap-dev: load-api-image addons
 #   simulate-internal -- from a pod *inside* the cluster, hitting the API's
 #                        in-cluster Service DNS. Proves pod-to-pod serving
 #                        (Service + readiness gating) independent of ingress.
-#                        Runs in the debug-simulate-live pod, which carries the
-#                        data/O-drive host mounts; `requests` is already in the
-#                        api image (pulled in by mlflow), so no extra install.
+#                        Runs as the simulate-live Job (python:3.12-slim with
+#                        the data/O-drive host mounts). The script reaches it
+#                        through the simulate-script ConfigMap, rebuilt from
+#                        the local file on every run; its traffic args are the
+#                        `args:` list in jobs/simulate-live.yaml.
 #   simulate-external -- from the host, hitting the ingress hostname. Proves
 #                        ingress-nginx routes external traffic to the API.
 #
-# Override the traffic args per run, e.g.:
-#   make simulate-internal INTERNAL_ARGS="--manifest /mnt/data/custom_v1/dataset_manifest.json --count 20"
+# Change internal traffic by editing `args:` in jobs/simulate-live.yaml.
+# Override external traffic per run, e.g.:
 #   make simulate-external EXTERNAL_ARGS="--manifest ../data/custom_v1/dataset_manifest.json --loop"
-SIM_POD := simulate-live
+SIM_JOB := simulate-live
 SIM_SCRIPT := ../scripts/simulate_live_predictions.py
-INTERNAL_ARGS ?= --manifest /mnt/data/custom_v1/dataset_manifest.json --count 10 --min-interval 0 --max-interval 1
 EXTERNAL_ARGS ?= --manifest ../data/custom_v1/dataset_manifest.json --count 10 --min-interval 0 --max-interval 1
 Windows_O_Drive_Path := D:\personal_project\microscopy_data
 
+# Jobs are immutable, so any previous run is deleted before re-applying.
+# Follow the run with: kubectl logs -f job/simulate-live -n api
 simulate-internal:
-	kubectl apply -f jobs/debug-simulate-live.yaml
-	kubectl wait --for=condition=Ready pod/$(SIM_POD) -n api --timeout=180s
-	kubectl cp $(SIM_SCRIPT) api/$(SIM_POD):/tmp/simulate_live_predictions.py
-	kubectl exec -it -n api $(SIM_POD) -- \
-		python /tmp/simulate_live_predictions.py \
-		--base-url http://api-service.api.svc.cluster.local:8000 $(INTERNAL_ARGS)
+	kubectl create configmap simulate-script -n api \
+		--from-file=$(SIM_SCRIPT) \
+		--dry-run=client -o yaml | kubectl apply -f -
+	kubectl delete job $(SIM_JOB) -n api --ignore-not-found
+	kubectl apply -f jobs/simulate-live.yaml
 
-# Remove the debug pod when done (it just sleeps infinity otherwise).
+# Remove the Job and ConfigMap right away instead of waiting for the TTL.
 simulate-internal-clean:
-	kubectl delete -f jobs/debug-simulate-live.yaml --ignore-not-found
+	kubectl delete job $(SIM_JOB) -n api --ignore-not-found
+	kubectl delete configmap simulate-script -n api --ignore-not-found
 
 simulate-external:
 	python $(SIM_SCRIPT) --base-url http://api.localtest.me --data-root $(Windows_O_Drive_Path) $(EXTERNAL_ARGS)
