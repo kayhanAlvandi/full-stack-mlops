@@ -1,10 +1,11 @@
-from airflow.sdk import dag, task, DeltaTriggerTimetable
-from datetime import datetime, timedelta
-from airflow.providers.cncf.kubernetes.operators.job import KubernetesJobOperator
-import requests
-from telegramNotifier import TelegramNotifier
-from airflow.providers.telegram.hooks.telegram import TelegramHook
 import html
+from datetime import datetime, timedelta
+
+import requests
+from airflow.providers.cncf.kubernetes.operators.job import KubernetesJobOperator
+from airflow.providers.telegram.hooks.telegram import TelegramHook
+from airflow.sdk import DeltaTriggerTimetable, dag, task
+from telegramNotifier import TelegramNotifier
 
 JOB_DEFAULTS = {
     "in_cluster": True,
