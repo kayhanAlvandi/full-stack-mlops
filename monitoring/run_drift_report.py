@@ -189,6 +189,9 @@ def main():
             return
         if cur_img.empty and cur_tile.empty:
             print("No live predictions in the window -- nothing to compare. Exiting.")
+            # Under Airflow, report "ran fine, no data" explicitly: a missing XCom means the job is broken.
+            if Path("/airflow/xcom").is_dir():
+                Path("/airflow/xcom/return.json").write_text(json.dumps({"status": "no_data"}))
             return
 
         # Build the (up to) three group DataFrames.
@@ -265,6 +268,9 @@ def main():
 
         if total_columns == 0:
             print("No comparable columns across any group -- nothing to report.")
+            # Under Airflow, report "ran fine, no data" explicitly: a missing XCom means the job is broken.
+            if Path("/airflow/xcom").is_dir():
+                Path("/airflow/xcom/return.json").write_text(json.dumps({"status": "no_data"}))
             return
 
         (out_dir / "metrics.json").write_text(json.dumps(metrics_summary, indent=2, default=str))

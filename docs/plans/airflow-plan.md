@@ -16,18 +16,19 @@ to deliver.
 
 ---
 
-## Status (2026-12-01)
+## Status (2026-12-05)
 
 | Milestone | Status |
 |---|---|
 | A: cluster plumbing | Done |
 | B: Airflow component manifests | Done |
-| C: validate with one real job | Done. Bridge DAG runs `label-backfill` end to end |
-| D: real DAGs | **Next.** DAG 1 not started; DAG 2 still blocked on prerequisites |
+| C: validate with one real job | Done. The bridge DAG has since been removed |
+| D: real DAGs | DAG 1 (`weekly-monitoring`) done, with Telegram alerts. DAG 2 still blocked on prerequisites |
 
 Bring-up from scratch (all from `k8s/`): `make kind-up` → `make bootstrap` →
-`make airflow-up`. UI at http://airflow.localtest.me. Day-to-day commands are
-in `docs/cheatsheet.md`.
+`make airflow-up` (pulls the Airflow image from GHCR), or `make airflow-up-dev`
+to build and load the image locally first. UI at http://airflow.localtest.me.
+Day-to-day commands are in `docs/cheatsheet.md`.
 
 ---
 
@@ -48,14 +49,17 @@ the reason.
   `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer` (one
   replica each), plus the one-shot `airflow-init` Job (`airflow db migrate` +
   admin user).
-- **Airflow version: 3.3.2, stock image (changed).** All components run
-  `apache/airflow:3.3.2-python3.12` with `FabAuthManager`. The original plan
-  was a custom image under `docker/services/airflow/` published by a
-  `cd_airflow.yml` workflow. That turned out to be unnecessary: the stock
-  image already ships `apache-airflow-providers-cncf-kubernetes` (10.22.0) and
-  the `kubernetes` client. A custom image is deferred until a DAG needs a
-  package the stock image lacks. This also settles the "image privacy" open
-  question, since the image is public.
+- **Airflow version: 3.3.2, custom image (changed twice).** All components
+  (and the init Job) run `ghcr.io/kayhanalvandi/full-stack-mlops/airflow:3.3.2-1`
+  with `FabAuthManager`. The stock `apache/airflow:3.3.2-python3.12` was used
+  first, since it already ships `apache-airflow-providers-cncf-kubernetes`
+  (10.22.0). Telegram alerts then needed `apache-airflow-providers-telegram`,
+  so `docker/services/airflow/Dockerfile` extends the stock image, installing
+  against Airflow's official constraints file so rebuilds are reproducible.
+  `cd_airflow.yml` publishes it to GHCR on pushes to `main`. The tag is
+  versioned (`<airflow>-<build>`), and the suffix is bumped in the Makefile,
+  the manifests and the workflow whenever the Dockerfile changes. The GHCR
+  package is private, so the `airflow` namespace needs a `ghcr-pull` Secret.
 - **Metadata DB: an `airflow` database on the existing external Postgres.**
   Created by `database/init/05_airflow.sql` on a fresh volume, or by hand
   (`CREATE DATABASE airflow;`) on an existing one.
@@ -149,7 +153,7 @@ the reason.
   pod logs in the Airflow task log.
 - It proved the RBAC, the template mount, and that the Job's own mounts,
   Secret and image pull work unchanged when launched from Airflow.
-- Kept as a working reference until DAG 1 exists; delete it then.
+- Deleted once DAG 1 was running.
 - Day-to-day commands are documented in `docs/cheatsheet.md`. The bring-up
   steps are **not** yet in `k8s/README.md`.
 
@@ -177,21 +181,49 @@ the reason.
   overrides, `cmds`, `arguments` and `env_vars` do apply (`env_vars` beat
   `envFrom` for the same key).
 
+### Lessons learned while building DAG 1
+
+- **Airflow 3 cron schedules have no data interval by default.**
+  `create_cron_data_intervals` is `False`, so `@weekly` gives
+  `data_interval_start == data_interval_end`. Use a trigger timetable with
+  `interval=` to get a window.
+- **XCom from a Job needs the image to write `return.json`.** A run with a
+  stale `monitoring:latest` (pulled from GHCR, without the XCom code) returned
+  `None`, and the branch quietly chose `no_action`. The jobs now always write
+  an XCom, and the branch fails on `None`.
+- **Unpinned requirements break rebuilds.** A fresh monitoring build picked up
+  pandas 3.1, which removed an internal that evidently 0.6.7 imports; pinned to
+  `pandas<3`. A lock file would prevent the whole class of problem.
+- **Plugins import by module name.** Airflow puts `/opt/airflow/plugins` itself
+  on `sys.path`, so it's `from telegramNotifier import ...`, not
+  `from plugins.telegramNotifier import ...`.
+- **Jinja only renders in `template_fields`.** Inside a `@task` body, read
+  context values from keyword arguments (`dag=None`, `data_interval_end=None`,
+  ...) instead. `run_id` is one of those context keys (the DAG run's ID), so the
+  model's run_id is passed as `model_run_id`.
+- **DAG-level callbacks run in the dag-processor**, with the template context
+  of the run's last task instance. Every component therefore needs the
+  `AIRFLOW_CONN_TELEGRAM_ALERTS` connection.
+- **The official Telegram provider has a hook and an operator, but no
+  notifier.** `airflow/plugins/telegramNotifier.py` is a small `BaseNotifier`
+  on top of `TelegramHook`.
+
 ---
 
-## Milestone D: real DAGs (next)
+## Milestone D: real DAGs (DAG 1 done)
 
-### DAG 1: weekly monitoring
+### DAG 1: weekly monitoring (done)
 
-Shape, refined from `airflow-terraform-overview.md`:
+`airflow/dags/DAG1.py`, DAG id `weekly-monitoring`. Shape, refined from
+`airflow-terraform-overview.md`:
 
 ```
-resolve_served_model ──► compute_references ──┬──► drift_report ────────────┐
-                                              │                             ├──► branch: alert vs. no-op
-label_backfill ───────────────────────────────┴──► quality_report ──────────┘
+get_api_runID ──► compute_references ──┬──► drift_report ────────────┐
+                                       │                             ├──► check_model_quality ──► notify_degradation | no_action
+label_backfill ────────────────────────┴──► quality_report ──────────┘
 ```
 
-- `resolve_served_model` is a `@task` that reads `run_id` from the API's
+- `get_api_runID` is a `@task` that reads `run_id` from the API's
   `/model` endpoint **once** per DAG run. Every job then gets
   `arguments=["--run-id", run_id]`, so all of them score the same model even
   if a rollout happens mid-run.
@@ -200,14 +232,27 @@ label_backfill ─────────────────────�
   resumable, so a week where they already exist costs one model load.
 - `drift_report` needs no labels, so `label_backfill` only gates
   `quality_report`.
-- Each job task is a `KubernetesJobOperator` following the `ex2_KJO.py`
-  pattern: `job_template_file=/mnt/k8s/jobs/<job>.yaml`, `in_cluster=True`,
-  `wait_until_job_complete=True`, `parallelism=1`, plus `retries`,
-  `retry_delay` and an `execution_timeout` shorter than the Job's
-  `activeDeadlineSeconds`.
+- Each job task is a `KubernetesJobOperator` with
+  `job_template_file=/mnt/k8s/jobs/<job>.yaml` and shared `JOB_DEFAULTS`:
+  `in_cluster=True`, `wait_until_job_complete=True`, `parallelism=1`, and an
+  `execution_timeout` (55 min) shorter than the Job's `activeDeadlineSeconds`.
+  `retries`/`retry_delay` come from the DAG's `default_args`.
 - `backoffLimit: 0` is set in all monitoring Job YAMLs and in
   `compute-references.yaml`. Airflow owns retries.
-- Schedule `@weekly`, `catchup=False`.
+- Schedule `DeltaTriggerTimetable(timedelta(days=3), interval=timedelta(days=7))`,
+  `catchup=False`: runs every 3 days over the last 7 days. The reports get the
+  run's data interval as `--window-start`/`--window-end` (naive UTC), so a
+  cleared or backfilled run recomputes exactly its own window.
+- The drift and quality jobs write a summary to `/airflow/xcom/return.json`
+  (`do_xcom_push=True`, which needs `pods/exec` in the `monitoring` Role), or
+  `{"status": "no_data"}` when the window had nothing to compare.
+  `check_model_quality` branches on those dicts and raises if either is
+  missing, so a broken job fails loudly instead of choosing `no_action`.
+- Alerts go to a Telegram channel through the `telegram_alerts` connection
+  (`AIRFLOW_CONN_TELEGRAM_ALERTS` in `airflow-secret`: bot token in `password`,
+  chat ID in `host`). `notify_degradation` sends the drift/quality summary with
+  `TelegramHook`, and the DAG-level `on_failure_callback` uses the
+  `TelegramNotifier` plugin for pipeline failures.
 
 Model pinning by `run_id` (done):
 
@@ -221,24 +266,15 @@ Model pinning by `run_id` (done):
 - `compute-references.yaml` mounts `/mnt/mlruns`, and the script now passes
   `API_ARTIFACT_ROOT`, so the job loads artifacts off disk like the API.
 
-Open questions for DAG 1:
+Resolved questions for DAG 1:
 
-- **How the branch gets the results.** The Job writes `drift_report` /
-  `quality_report` rows to Postgres, but `KubernetesJobOperator` doesn't
-  return them. Options:
-  - (a) A downstream `@task` reads the latest rows from Postgres. This needs
-    an Airflow Postgres connection, and `psycopg` in the image, which may mean
-    the custom image after all.
-  - (b) The jobs print a JSON summary that is pushed to XCom via the sidecar
-    (`do_xcom_push`), which needs `pods/exec`.
-  - (c) Thresholds are evaluated inside the jobs, which exit non-zero on
-    regression, so the branch is just task success or failure.
-
-  (a) keeps the jobs simple and the decision logic in the DAG.
-- **Alert channel:** still undecided (log-only, email, Slack webhook).
-- **Report time window:** should it come from the DAG run's data interval
-  (`window_start`/`window_end`) or stay `--window-days N`? Using the data
-  interval would allow backfills over past windows.
+- **How the branch gets the results:** XCom through the operator's sidecar
+  (option (b)). It needs no Airflow Postgres connection, keeps the thresholds in
+  the DAG, and the jobs still run unchanged under plain `kubectl apply`. The
+  alternatives were reading the latest rows from Postgres in a `@task` (a), or
+  evaluating thresholds inside the jobs and failing on regression (c).
+- **Alert channel:** Telegram.
+- **Report time window:** the DAG run's data interval.
 
 ### DAG 2: promotion
 
@@ -268,16 +304,14 @@ Deployment's env directly. If you use the hook's `get_deployment_status`, add
 - The bridge DAG launches, completes and reports a real `label-backfill` Job in
   `monitoring`. ✅
 - DAG 1 end to end: rows and reports land in Postgres and
-  `monitoring/reports/` exactly as when the jobs run via `kubectl apply`. ⏳
+  `monitoring/reports/` exactly as when the jobs run via `kubectl apply`, and
+  the branch reaches Telegram. ✅
 
 ## Open decisions
 
 - **Cloud-phase DAG delivery.** `hostPath` has no cloud equivalent. Options:
   bake DAGs (and the Job templates now mounted from `k8s/`) into a custom
   image per CD push, or use a git-sync sidecar. Decide in the Terraform phase.
-- **Custom Airflow image.** Only if DAG 1's branch step (option (a) above) or
-  later DAGs need packages the stock image lacks. It would then follow the
-  `docker/services/{api,mlflow}` layout with a `cd_airflow.yml` workflow.
 
 ## Known follow-ups (small)
 
@@ -290,6 +324,8 @@ Deployment's env directly. If you use the hook's `get_deployment_status`, add
 - `airflow-init` is not idempotent on re-run: `users create` fails if the
   user exists. Delete the Job before re-applying it.
 - Fold the bring-up steps into `k8s/README.md`.
+- The DAG failure callback's message uses `{{ task.task_id }}`, which doesn't
+  render if Airflow falls back to its minimal callback context. Test this.
 
 ## Deferred (recorded, not built now)
 

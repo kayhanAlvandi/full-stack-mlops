@@ -136,6 +136,9 @@ def main():
         if current_df.empty:
             print("No labeled production predictions in the window yet -- nothing to compare. "
                   "Exiting (run backfill-labels once ground truth is available).")
+            # Under Airflow, report "ran fine, no data" explicitly: a missing XCom means the job is broken.
+            if Path("/airflow/xcom").is_dir():
+                Path("/airflow/xcom/return.json").write_text(json.dumps({"status": "no_data"}))
             return
 
         n_benchmark = len(benchmark_df)
