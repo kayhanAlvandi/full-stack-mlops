@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: airflow-triggerer
-        image: apache/airflow:3.3.2-python3.12
+        image: ghcr.io/kayhanalvandi/full-stack-mlops/airflow:3.3.2-1
         imagePullPolicy: IfNotPresent
         args: ["triggerer"]
         envFrom:

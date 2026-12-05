@@ -28,8 +28,8 @@ export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH AIRFLOW_PATH K8S_PATH
 # targets share names with real dirs/files (addons/, api/, jobs/) -- without
 # .PHONY, make treats e.g. `addons` as up-to-date and silently skips the recipe
 .PHONY: kind-up kind-down addons bootstrap bootstrap-dev \
-	build-api-image load-api-image \
-	simulate-internal simulate-internal-clean simulate-external airflow-up
+	build-api-image load-api-image build-airflow-image load-airflow-image \
+	simulate-internal simulate-internal-clean simulate-external airflow-up airflow-up-dev
 
 CLUSTER_NAME := image-classifier
 
@@ -37,6 +37,14 @@ CLUSTER_NAME := image-classifier
 # builds and loads exactly this tag so the Deployment manifest never needs
 # to change between "local dev" and "the real pushed image".
 API_IMAGE := ghcr.io/kayhanalvandi/full-stack-mlops/api:latest
+
+# Must match the image: in k8s/airflow/airflow-init.yaml and every
+# k8s/airflow/deployment/ manifest, and extra_tag in
+# .github/workflows/cd_airflow.yml (which publishes it to GHCR). Versioned
+# (<airflow>-<build>) rather than :latest so a rollout always means a known
+# image; bump the suffix in all of them whenever
+# docker/services/airflow/Dockerfile changes.
+AIRFLOW_IMAGE := ghcr.io/kayhanalvandi/full-stack-mlops/airflow:3.3.2-1
 
 kind-up:
 	python -c "import os,string,sys; sys.stdout.write(string.Template(open('kind-cluster.yaml').read()).substitute(os.environ))" | kind create cluster --name $(CLUSTER_NAME) --config -
@@ -58,6 +66,15 @@ build-api-image:
 
 load-api-image: build-api-image
 	kind load docker-image $(API_IMAGE) --name $(CLUSTER_NAME)
+
+# Local Airflow image, same idea as load-api-image: airflow-up-dev uses it to
+# test Dockerfile changes before cd_airflow.yml publishes them. The build is
+# cached, so re-running it is cheap when the Dockerfile hasn't changed.
+build-airflow-image:
+	docker build -t $(AIRFLOW_IMAGE) ../docker/services/airflow
+
+load-airflow-image: build-airflow-image
+	kind load docker-image $(AIRFLOW_IMAGE) --name $(CLUSTER_NAME)
 
 addons:
 	kubectl apply -f addons/metrics-server.yaml
@@ -118,8 +135,14 @@ simulate-external:
 	python $(SIM_SCRIPT) --base-url http://api.localtest.me --data-root $(Windows_O_Drive_Path) $(EXTERNAL_ARGS)
 
 #### airflow up
+# airflow-up: pulls AIRFLOW_IMAGE from GHCR (published by cd_airflow.yml).
+# airflow-up-dev: builds and loads it locally first, so an unpublished
+# Dockerfile change is what runs. Same split as bootstrap / bootstrap-dev.
 airflow-up:
 	kubectl apply -f airflow/airflow-init.yaml
 	kubectl wait --for=condition=complete job/airflow-init -n airflow --timeout=300s
 	kubectl apply -f airflow/deployment/
 	kubectl apply -f airflow/rbac.yaml
+
+# Prerequisites run left to right, so the image is loaded before airflow-up.
+airflow-up-dev: load-airflow-image airflow-up
