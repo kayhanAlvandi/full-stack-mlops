@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-scheduler
+  namespace: airflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-scheduler
+  template:
+    metadata:
+      labels:
+        app: airflow-scheduler
+    spec:
+      serviceAccountName: airflow-scheduler
+      containers:
+      - name: airflow-scheduler
+        image: ghcr.io/kayhanalvandi/full-stack-mlops/airflow:3.3.2-1
+        imagePullPolicy: IfNotPresent
+        args: ["scheduler"]
+        envFrom:
+        - configMapRef:
+            name: airflow-config
+        - secretRef:
+            name: airflow-secret
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: 2000m
+            memory: 2Gi
+        volumeMounts:
+        - name: airflow
+          mountPath: /opt/airflow/dags
+          subPath: dags
+          readOnly: true
+        - name: airflow
+          mountPath: /opt/airflow/logs
+          subPath: logs
+        - name: airflow
+          mountPath: /opt/airflow/plugins
+          subPath: plugins
+          readOnly: true
+        - name: airflow
+          mountPath: /opt/airflow/config
+          subPath: config
+          readOnly: true
+        - name: k8s
+          mountPath: /mnt/k8s/api
+          subPath: api
+          readOnly: true
+        - name: k8s
+          mountPath: /mnt/k8s/jobs
+          subPath: jobs
+          readOnly: true
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8974
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8974
+          initialDelaySeconds: 30
+          periodSeconds: 30
+      volumes:
+      - name: airflow
+        hostPath:
+          path: /mnt/airflow
+          type: Directory
+      - name: k8s
+        hostPath:
+          path: /mnt/k8s
+          type: Directory

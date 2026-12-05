@@ -7,7 +7,10 @@
 # evidently.report.Report / metric_preset / as_dict() API (0.7.x is a rewrite
 # with a different, incompatible API that run_drift_report.py does not use).
 evidently==0.6.7
-pandas>=2.0.0
+# evidently 0.6.7 targets pandas 2.x and imports a pandas internal
+# (infer_dtype_from_object) that pandas 3.1 removed, so it fails at import
+# time on pandas >= 3.1.
+pandas>=2.0.0,<3
 psycopg[binary,pool]>=3.2.10
 pydantic-settings>=2.0.0
 # Label backfill + benchmark registration (tools.loading.getCategories runtime deps)

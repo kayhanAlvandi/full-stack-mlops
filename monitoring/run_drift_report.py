@@ -189,6 +189,9 @@ def main():
             return
         if cur_img.empty and cur_tile.empty:
             print("No live predictions in the window -- nothing to compare. Exiting.")
+            # Under Airflow, report "ran fine, no data" explicitly: a missing XCom means the job is broken.
+            if Path("/airflow/xcom").is_dir():
+                Path("/airflow/xcom/return.json").write_text(json.dumps({"status": "no_data"}))
             return
 
         # Build the (up to) three group DataFrames.
@@ -265,6 +268,9 @@ def main():
 
         if total_columns == 0:
             print("No comparable columns across any group -- nothing to report.")
+            # Under Airflow, report "ran fine, no data" explicitly: a missing XCom means the job is broken.
+            if Path("/airflow/xcom").is_dir():
+                Path("/airflow/xcom/return.json").write_text(json.dumps({"status": "no_data"}))
             return
 
         (out_dir / "metrics.json").write_text(json.dumps(metrics_summary, indent=2, default=str))
@@ -280,6 +286,12 @@ def main():
 
         print(f"Done. dataset_drift={dataset_drift}, {total_drifted}/{total_columns} "
               f"columns drifted. drift_report.id={drift_report_id}, report_path={report_path}")
+        ## Airflow XCom integration
+        xcom_dir = Path("/airflow/xcom")
+        if xcom_dir.is_dir():   # only exists under Airflow; kubectl apply / docker runs unaffected
+            (xcom_dir / "return.json").write_text(json.dumps(
+                {"dataset_drift": dataset_drift, "tile_drift_count": metrics_summary.get("tile_level", {}).get("n_columns_drifted", 0),"input_drift_count": metrics_summary.get("channel_stats", {}).get("n_columns_drifted", 0), "report_id": drift_report_id}
+            ))
     finally:
         db_logger.close()
 

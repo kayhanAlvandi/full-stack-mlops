@@ -1,0 +1,25 @@
+name: Build-Airflow-Image
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'docker/services/airflow/**'
+      - '.github/workflows/cd_airflow.yml'
+  workflow_dispatch:
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push image
+        uses: ./.github/actions/build-push-image
+        with:
+          image_name: airflow
+          dockerfile: docker/services/airflow/Dockerfile
+          # The versioned tag the k8s/airflow/ manifests pin. Keep in sync
+          # with AIRFLOW_IMAGE in k8s/Makefile; bump both (and the manifests)
+          # whenever the Dockerfile changes, so an existing tag never changes.
+          extra_tag: 3.3.2-1
+          token: ${{ secrets.GHCR_TOKEN }}

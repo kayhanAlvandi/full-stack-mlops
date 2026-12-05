@@ -6,6 +6,8 @@ resources:
   - config/api-secrets.yaml
   - config/monitoring-secrets.yaml
   - config/ghcr-pull-secret.yaml
-  - external-services/api.yaml
+  - config/airflow-configs.yaml
+  - config/airflow-secrets.yaml
   - external-services/mlflow.yaml
   - external-services/postgres.yaml
+  

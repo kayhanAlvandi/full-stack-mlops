@@ -5,7 +5,7 @@ metadata:
     name: quality-report
     namespace: monitoring
 spec:
-    backoffLimit: 2
+    backoffLimit: 0
     ttlSecondsAfterFinished: 300   # Job + pod deleted 5min after completion
     activeDeadlineSeconds: 3600
     template:
@@ -13,6 +13,7 @@ spec:
             containers:
                 - name: quality-report
                   image: ghcr.io/kayhanalvandi/full-stack-mlops/monitoring:latest
+                  imagePullPolicy: IfNotPresent
                   command: ["python","-m" ,"monitoring.run_quality_report"]
                   envFrom:
                     - configMapRef:

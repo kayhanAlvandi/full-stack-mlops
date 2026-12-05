@@ -6,16 +6,19 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     """API settings loaded from environment or .env file.
     
-    Model source (pick one):
+    Model source (pick one; if several are set, the first in this list wins):
+        - run_id:     MLflow run_id -- the only immutable reference, used by
+                      orchestrated jobs to pin exactly the model being served
         - model_name: MLflow registered model, e.g. "TransferLearning/20" or "TransferLearning/latest"
         - run_name:   MLflow run name, e.g. "Vits_finetune_cosine_warmup_..."
     """
-    
+
     # ── MLflow settings ──────────────────────────────────────────────────
     tracking_uri: str = "http://mlflow:5000"
     experiment_name: str = "image_classifier"
-    
-    # ── Model source (priority: model_name > run_name) ──────────────────
+
+    # ── Model source (priority: run_id > model_name > run_name) ─────────
+    run_id: str = ""           # e.g. "26941db3a1b2..."
     model_name: str = ""       # e.g. "TransferLearning/20" or "TransferLearning/latest"
     run_name: str = ""         # e.g. "Vits_finetune_cosine_warmup_..."
     
@@ -43,7 +46,7 @@ class Settings(BaseSettings):
     
     @property
     def has_model_source(self) -> bool:
-        return bool(self.model_name or self.run_name)
+        return bool(self.run_id or self.model_name or self.run_name)
 
     @property
     def has_db_uri(self) -> bool:

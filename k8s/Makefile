@@ -20,14 +20,16 @@ export
 DATA_PATH := $(abspath ../data)
 REPORTS_PATH := $(abspath ../monitoring/reports)
 MLFLOW_DATA_PATH := $(abspath ../mlflow-data/mlruns)
+AIRFLOW_PATH := $(abspath ../airflow)
+K8S_PATH := $(abspath .)
 
-export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH
+export DATA_PATH REPORTS_PATH MLFLOW_DATA_PATH AIRFLOW_PATH K8S_PATH
 
 # targets share names with real dirs/files (addons/, api/, jobs/) -- without
 # .PHONY, make treats e.g. `addons` as up-to-date and silently skips the recipe
 .PHONY: kind-up kind-down addons bootstrap bootstrap-dev \
-	build-api-image load-api-image \
-	simulate-internal simulate-internal-clean simulate-external
+	build-api-image load-api-image build-airflow-image load-airflow-image \
+	simulate-internal simulate-internal-clean simulate-external airflow-up airflow-up-dev
 
 CLUSTER_NAME := image-classifier
 
@@ -35,6 +37,14 @@ CLUSTER_NAME := image-classifier
 # builds and loads exactly this tag so the Deployment manifest never needs
 # to change between "local dev" and "the real pushed image".
 API_IMAGE := ghcr.io/kayhanalvandi/full-stack-mlops/api:latest
+
+# Must match the image: in k8s/airflow/airflow-init.yaml and every
+# k8s/airflow/deployment/ manifest, and extra_tag in
+# .github/workflows/cd_airflow.yml (which publishes it to GHCR). Versioned
+# (<airflow>-<build>) rather than :latest so a rollout always means a known
+# image; bump the suffix in all of them whenever
+# docker/services/airflow/Dockerfile changes.
+AIRFLOW_IMAGE := ghcr.io/kayhanalvandi/full-stack-mlops/airflow:3.3.2-1
 
 kind-up:
 	python -c "import os,string,sys; sys.stdout.write(string.Template(open('kind-cluster.yaml').read()).substitute(os.environ))" | kind create cluster --name $(CLUSTER_NAME) --config -
@@ -56,6 +66,15 @@ build-api-image:
 
 load-api-image: build-api-image
 	kind load docker-image $(API_IMAGE) --name $(CLUSTER_NAME)
+
+# Local Airflow image, same idea as load-api-image: airflow-up-dev uses it to
+# test Dockerfile changes before cd_airflow.yml publishes them. The build is
+# cached, so re-running it is cheap when the Dockerfile hasn't changed.
+build-airflow-image:
+	docker build -t $(AIRFLOW_IMAGE) ../docker/services/airflow
+
+load-airflow-image: build-airflow-image
+	kind load docker-image $(AIRFLOW_IMAGE) --name $(CLUSTER_NAME)
 
 addons:
 	kubectl apply -f addons/metrics-server.yaml
@@ -82,33 +101,48 @@ bootstrap-dev: load-api-image addons
 #   simulate-internal -- from a pod *inside* the cluster, hitting the API's
 #                        in-cluster Service DNS. Proves pod-to-pod serving
 #                        (Service + readiness gating) independent of ingress.
-#                        Runs in the debug-simulate-live pod, which carries the
-#                        data/O-drive host mounts; `requests` is already in the
-#                        api image (pulled in by mlflow), so no extra install.
+#                        Runs as the simulate-live Job (python:3.12-slim with
+#                        the data/O-drive host mounts). The script reaches it
+#                        through the simulate-script ConfigMap, rebuilt from
+#                        the local file on every run; its traffic args are the
+#                        `args:` list in jobs/simulate-live.yaml.
 #   simulate-external -- from the host, hitting the ingress hostname. Proves
 #                        ingress-nginx routes external traffic to the API.
 #
-# Override the traffic args per run, e.g.:
-#   make simulate-internal INTERNAL_ARGS="--manifest /mnt/data/custom_v1/dataset_manifest.json --count 20"
+# Change internal traffic by editing `args:` in jobs/simulate-live.yaml.
+# Override external traffic per run, e.g.:
 #   make simulate-external EXTERNAL_ARGS="--manifest ../data/custom_v1/dataset_manifest.json --loop"
-SIM_POD := simulate-live
+SIM_JOB := simulate-live
 SIM_SCRIPT := ../scripts/simulate_live_predictions.py
-INTERNAL_ARGS ?= --manifest /mnt/data/custom_v1/dataset_manifest.json --count 10 --min-interval 0 --max-interval 1
 EXTERNAL_ARGS ?= --manifest ../data/custom_v1/dataset_manifest.json --count 10 --min-interval 0 --max-interval 1
 Windows_O_Drive_Path := D:\personal_project\microscopy_data
 
+# Jobs are immutable, so any previous run is deleted before re-applying.
+# Follow the run with: kubectl logs -f job/simulate-live -n api
 simulate-internal:
-	kubectl apply -f jobs/debug-simulate-live.yaml
-	kubectl wait --for=condition=Ready pod/$(SIM_POD) -n api --timeout=180s
-	kubectl cp $(SIM_SCRIPT) api/$(SIM_POD):/tmp/simulate_live_predictions.py
-	kubectl exec -it -n api $(SIM_POD) -- \
-		python /tmp/simulate_live_predictions.py \
-		--base-url http://api-service.api.svc.cluster.local:8000 $(INTERNAL_ARGS)
+	kubectl create configmap simulate-script -n api \
+		--from-file=$(SIM_SCRIPT) \
+		--dry-run=client -o yaml | kubectl apply -f -
+	kubectl delete job $(SIM_JOB) -n api --ignore-not-found
+	kubectl apply -f jobs/simulate-live.yaml
 
-# Remove the debug pod when done (it just sleeps infinity otherwise).
+# Remove the Job and ConfigMap right away instead of waiting for the TTL.
 simulate-internal-clean:
-	kubectl delete -f jobs/debug-simulate-live.yaml --ignore-not-found
+	kubectl delete job $(SIM_JOB) -n api --ignore-not-found
+	kubectl delete configmap simulate-script -n api --ignore-not-found
 
 simulate-external:
 	python $(SIM_SCRIPT) --base-url http://api.localtest.me --data-root $(Windows_O_Drive_Path) $(EXTERNAL_ARGS)
 
+#### airflow up
+# airflow-up: pulls AIRFLOW_IMAGE from GHCR (published by cd_airflow.yml).
+# airflow-up-dev: builds and loads it locally first, so an unpublished
+# Dockerfile change is what runs. Same split as bootstrap / bootstrap-dev.
+airflow-up:
+	kubectl apply -f airflow/airflow-init.yaml
+	kubectl wait --for=condition=complete job/airflow-init -n airflow --timeout=300s
+	kubectl apply -f airflow/deployment/
+	kubectl apply -f airflow/rbac.yaml
+
+# Prerequisites run left to right, so the image is loaded before airflow-up.
+airflow-up-dev: load-airflow-image airflow-up

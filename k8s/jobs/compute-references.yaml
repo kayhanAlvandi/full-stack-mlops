@@ -5,7 +5,7 @@ metadata:
     name: compute-references
     namespace: api
 spec:
-    backoffLimit: 2
+    backoffLimit: 0
     activeDeadlineSeconds: 3600
     template:
         spec:
@@ -28,8 +28,18 @@ spec:
                   volumeMounts:
                     - name: o-drive
                       mountPath: /mnt/O
+                    # MLflow artifact store, read via API_ARTIFACT_ROOT in
+                    # api-config: model and run artifacts load off disk
+                    # instead of downloading through the tracking server.
+                    - name: mlruns
+                      mountPath: /mnt/mlruns
+                      readOnly: true
             volumes:
               - name: o-drive
                 hostPath:
                   path: /mnt/o-drive
+              - name: mlruns
+                hostPath:
+                  path: /mnt/mlruns
+                  type: Directory
             restartPolicy: Never

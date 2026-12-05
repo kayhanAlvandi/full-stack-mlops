@@ -4,7 +4,7 @@ K8s-specific follow-ups. Project-wide items live in the repo-root `TODO.md`.
 
 ## imagePullPolicy + Kustomize overlays
 
-`api/api-deployement.yaml` and `jobs/debug-simulate-live.yaml` use
+`api/api-deployement.yaml` and `jobs/compute-references.yaml` use
 `imagePullPolicy: IfNotPresent` for both production and dev. These want
 different behavior:
 

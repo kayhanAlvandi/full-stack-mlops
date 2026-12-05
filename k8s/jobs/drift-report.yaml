@@ -5,14 +5,17 @@ metadata:
     name: drift-report
     namespace: monitoring
 spec:
-    backoffLimit: 2
-    ttlSecondsAfterFinished: 300   # Job + pod deleted 5min after completion
+    # Airflow owns retries and retries_delay so set to zero here
+    backoffLimit: 0
+    # Keep Job and pod for 5 minutes after completion for inspection
+    ttlSecondsAfterFinished: 300
     activeDeadlineSeconds: 3600
     template:
         spec:
             containers:
                 - name: drift-report
                   image: ghcr.io/kayhanalvandi/full-stack-mlops/monitoring:latest
+                  imagePullPolicy: IfNotPresent
                   command: ["python","-m" ,"monitoring.run_drift_report"]
                   envFrom:
                     - configMapRef:

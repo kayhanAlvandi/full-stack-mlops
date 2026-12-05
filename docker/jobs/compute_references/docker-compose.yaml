@@ -9,10 +9,11 @@
 # Benchmark samples themselves are registered separately by register-benchmark
 # (docker/jobs/monitoring, lightweight image -- no inference needed there).
 #
-# Resolves the model to score via API_MODEL_NAME/API_RUN_NAME in .env.api, and
-# is resumable per target (skips samples already scored for that run_id).
+# Resolves the model to score via API_RUN_ID/API_MODEL_NAME/API_RUN_NAME in
+# .env.api (or --run-id, which overrides them), and is resumable per target
+# (skips samples already scored for that run_id).
 # Default target is "both"; override with
-# CMD="python -m monitoring.compute_predictions_references --target val|benchmark".
+# CMD="python -m monitoring.compute_predictions_references --target val|benchmark --run-id <id>".
 services:
   compute-predictions-references:
     image: ghcr.io/kayhanalvandi/full-stack-mlops/api:latest
@@ -22,6 +23,7 @@ services:
     volumes:
       - ${O_DRIVE_PATH}:/mnt/O:rw
       - ../../../monitoring:/app/monitoring:ro
+      - ../../../mlflow-data/mlruns:/mnt/mlruns:ro   # read via API_ARTIFACT_ROOT
     deploy:
       resources:
         reservations:
